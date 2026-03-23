@@ -44,7 +44,6 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -165,15 +164,11 @@ final class DocumentManager {
     Optional<Module> module(@Nonnull Path filePath) {
         return context.projectRegistry().projectContext(context.projectRegistry().projectRoot(filePath))
                 .flatMap(ctx -> ctx.withReadLock(c -> {
-                    Optional<Project> project = context.projectRegistry().projectContext(
-                            context.projectRegistry().projectRoot(filePath)).map(ProjectContext::project);
-                    if (project.isEmpty()) {
-                        return Optional.empty();
-                    }
-                    Optional<Document> document = document(filePath, project.get(), null);
+                    Project project = c.project();
+                    Optional<Document> document = document(filePath, project, null);
                     if (document.isEmpty()) {
                         if (filePath.equals(context.projectRegistry().projectRoot(filePath))) {
-                            return Optional.of(project.get().currentPackage().getDefaultModule());
+                            return Optional.of(project.currentPackage().getDefaultModule());
                         }
                         return Optional.<Module>empty();
                     }
@@ -190,11 +185,7 @@ final class DocumentManager {
     @Nonnull
     Optional<Document> document(@Nonnull Path filePath) {
         return context.projectRegistry().projectContext(context.projectRegistry().projectRoot(filePath))
-                .flatMap(ctx -> ctx.withReadLock(c -> {
-                    Optional<Project> project = context.projectRegistry().projectContext(
-                            context.projectRegistry().projectRoot(filePath)).map(ProjectContext::project);
-                    return project.isPresent() ? document(filePath, project.get(), null) : Optional.<Document>empty();
-                }));
+                .flatMap(ctx -> ctx.withReadLock(c -> document(filePath, c.project(), null)));
     }
 
     /**
@@ -207,7 +198,7 @@ final class DocumentManager {
     Optional<SyntaxTree> syntaxTree(@Nonnull Path filePath) {
         return context.projectRegistry().projectContext(context.projectRegistry().projectRoot(filePath))
                 .flatMap(ctx -> ctx.withReadLock(c -> {
-                    Optional<Document> document = document(filePath);
+                    Optional<Document> document = document(filePath, c.project(), null);
                     if (document.isEmpty()) {
                         return Optional.<SyntaxTree>empty();
                     }
@@ -226,11 +217,15 @@ final class DocumentManager {
         Optional<PackageCompilation> packageCompilation = waitAndGetPackageCompilation(filePath, false);
         return context.projectRegistry().projectContext(context.projectRegistry().projectRoot(filePath))
                 .flatMap(ctx -> ctx.withReadLock(c -> {
-                    Optional<Module> module = module(filePath);
-                    if (module.isEmpty() || packageCompilation.isEmpty() || ctx.compilationCrashed()) {
+                    if (packageCompilation.isEmpty() || c.compilationCrashed()) {
                         return Optional.<SemanticModel>empty();
                     }
-                    return Optional.of(packageCompilation.get().getSemanticModel(module.get().moduleId()));
+                    Optional<Document> document = document(filePath, c.project(), null);
+                    if (document.isEmpty()) {
+                        return Optional.<SemanticModel>empty();
+                    }
+                    Module module = document.get().module();
+                    return Optional.of(packageCompilation.get().getSemanticModel(module.moduleId()));
                 }));
     }
 
@@ -250,27 +245,33 @@ final class DocumentManager {
             return Optional.empty();
         }
 
-        AtomicReference<PackageCompilation> compilationRef = new AtomicReference<>();
-        projectPair.get().withWriteLock(ctx -> {
-            try {
-                PackageCompilation compilation = getPackageCompilationWithRecovery(ctx, filePath);
-                if (ctx.compilationCrashed()) {
-                    ctx.setCompilationCrashed(false);
+        try {
+            PackageCompilation compilation = projectPair.get().withCompilationLock(() -> {
+                ProjectContext ctx = projectPair.get();
+                try {
+                    PackageCompilation result = getPackageCompilationWithRecovery(ctx, filePath);
+                    if (ctx.compilationCrashed()) {
+                        ctx.setCompilationCrashed(false);
+                    }
+                    if (hasCompilationCrashDiagnostic(result)) {
+                        ctx.setCompilationCrashed(true);
+                        ctx.project().clearCaches();
+                    }
+                    return result;
+                } catch (BLangCompilerException e) {
+                    if (shouldCrashImmediately(e)) {
+                        ctx.setCompilationCrashed(true);
+                        ctx.project().clearCaches();
+                    }
+                    throw e;
                 }
-                if (hasCompilationCrashDiagnostic(compilation)) {
-                    ctx.setCompilationCrashed(true);
-                    ctx.project().clearCaches();
-                }
-                compilationRef.set(compilation);
-            } catch (BLangCompilerException e) {
-                if (shouldCrashImmediately(e)) {
-                    ctx.setCompilationCrashed(true);
-                    ctx.project().clearCaches();
-                }
-                throw e;
-            }
-        });
-        return Optional.ofNullable(compilationRef.get());
+            });
+            return Optional.ofNullable(compilation);
+        } catch (BLangCompilerException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     // ============================================================================================================== //
