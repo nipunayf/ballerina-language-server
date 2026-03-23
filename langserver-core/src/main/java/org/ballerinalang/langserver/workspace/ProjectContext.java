@@ -18,6 +18,9 @@
 package org.ballerinalang.langserver.workspace;
 
 import io.ballerina.projects.Project;
+import org.ballerinalang.langserver.workspace.perf.CompilationTimeEvent;
+import org.ballerinalang.langserver.workspace.perf.LockHoldEvent;
+import org.ballerinalang.langserver.workspace.perf.LockWaitEvent;
 
 import java.nio.file.Path;
 import java.util.Optional;
@@ -104,13 +107,24 @@ public class ProjectContext {
      * @return the result of the action, or null if closed
      */
     public <T> T withReadLock(Function<ProjectContext, T> action) {
+        LockWaitEvent waitEvent = new LockWaitEvent();
+        waitEvent.lockType = "read";
+        waitEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        waitEvent.begin();
         rwl.readLock().lock();
+        waitEvent.commit();
+
+        LockHoldEvent holdEvent = new LockHoldEvent();
+        holdEvent.lockType = "read";
+        holdEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        holdEvent.begin();
         try {
             if (closed) {
                 return null;
             }
             return action.apply(this);
         } finally {
+            holdEvent.commit();
             rwl.readLock().unlock();
         }
     }
@@ -121,13 +135,24 @@ public class ProjectContext {
      * @param action the consumer to execute under write lock
      */
     public void withWriteLock(Consumer<ProjectContext> action) {
+        LockWaitEvent waitEvent = new LockWaitEvent();
+        waitEvent.lockType = "write";
+        waitEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        waitEvent.begin();
         rwl.writeLock().lock();
+        waitEvent.commit();
+
+        LockHoldEvent holdEvent = new LockHoldEvent();
+        holdEvent.lockType = "write";
+        holdEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        holdEvent.begin();
         try {
             if (closed) {
                 return;
             }
             action.accept(this);
         } finally {
+            holdEvent.commit();
             rwl.writeLock().unlock();
         }
     }
@@ -143,10 +168,22 @@ public class ProjectContext {
      * @throws Exception if the action throws
      */
     public <T> T withCompilationLock(Callable<T> action) throws Exception {
+        LockWaitEvent waitEvent = new LockWaitEvent();
+        waitEvent.lockType = "compilation";
+        waitEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        waitEvent.begin();
         compilationLock.lock();
+        waitEvent.commit();
+
+        CompilationTimeEvent compEvent = new CompilationTimeEvent();
+        compEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        compEvent.lockingMode = "COMPILATION";
+        compEvent.recoveryAttempt = 0;
+        compEvent.begin();
         try {
             return action.call();
         } finally {
+            compEvent.commit();
             compilationLock.unlock();
         }
     }
