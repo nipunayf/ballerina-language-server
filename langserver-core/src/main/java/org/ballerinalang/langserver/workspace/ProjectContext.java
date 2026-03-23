@@ -25,6 +25,8 @@ import org.ballerinalang.langserver.workspace.perf.LockWaitEvent;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -39,7 +41,8 @@ public class ProjectContext {
 
     private final ReentrantReadWriteLock rwl = new ReentrantReadWriteLock(true);
     private final ReentrantLock compilationLock = new ReentrantLock(true);
-    private Project project;
+    private final AtomicReference<Project> projectRef;
+    private final CompletableFuture<Project> loadingFuture;
 
     private volatile boolean compilationCrashed;
 
@@ -53,10 +56,26 @@ public class ProjectContext {
     }
 
     private ProjectContext(Project project, boolean workspaceChild, Path workspaceRoot) {
-        this.project = project;
+        this.projectRef = new AtomicReference<>(project);
+        this.loadingFuture = new CompletableFuture<>();
+        if (project != null) {
+            this.loadingFuture.complete(project);
+        }
         this.compilationCrashed = false;
         this.workspaceChild = workspaceChild;
         this.workspaceRoot = workspaceRoot;
+    }
+
+    /**
+     * Create an uninitialized project context for async loading.
+     *
+     * @param workspaceChild whether the project belongs to a workspace root
+     * @param workspaceRoot workspace root path for workspace children
+     * @return uninitialized project context
+     */
+    public static ProjectContext uninitialized(boolean workspaceChild, Path workspaceRoot) {
+        ProjectContext ctx = new ProjectContext((Project) null, workspaceChild, workspaceRoot);
+        return ctx;
     }
 
     /**
@@ -107,16 +126,19 @@ public class ProjectContext {
      * @return the result of the action, or null if closed
      */
     public <T> T withReadLock(Function<ProjectContext, T> action) {
+        // Wait for initial project load before acquiring read lock
+        loadingFuture.join();
+        
         LockWaitEvent waitEvent = new LockWaitEvent();
         waitEvent.lockType = "read";
-        waitEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        waitEvent.projectRoot = projectRef.get() != null ? projectRef.get().sourceRoot().toString() : "unknown";
         waitEvent.begin();
         rwl.readLock().lock();
         waitEvent.commit();
 
         LockHoldEvent holdEvent = new LockHoldEvent();
         holdEvent.lockType = "read";
-        holdEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        holdEvent.projectRoot = projectRef.get() != null ? projectRef.get().sourceRoot().toString() : "unknown";
         holdEvent.begin();
         try {
             if (closed) {
@@ -135,16 +157,19 @@ public class ProjectContext {
      * @param action the consumer to execute under write lock
      */
     public void withWriteLock(Consumer<ProjectContext> action) {
+        // Wait for initial project load before acquiring write lock
+        loadingFuture.join();
+
         LockWaitEvent waitEvent = new LockWaitEvent();
         waitEvent.lockType = "write";
-        waitEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        waitEvent.projectRoot = projectRef.get() != null ? projectRef.get().sourceRoot().toString() : "unknown";
         waitEvent.begin();
         rwl.writeLock().lock();
         waitEvent.commit();
 
         LockHoldEvent holdEvent = new LockHoldEvent();
         holdEvent.lockType = "write";
-        holdEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        holdEvent.projectRoot = projectRef.get() != null ? projectRef.get().sourceRoot().toString() : "unknown";
         holdEvent.begin();
         try {
             if (closed) {
@@ -170,13 +195,13 @@ public class ProjectContext {
     public <T> T withCompilationLock(Callable<T> action) throws Exception {
         LockWaitEvent waitEvent = new LockWaitEvent();
         waitEvent.lockType = "compilation";
-        waitEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        waitEvent.projectRoot = projectRef.get() != null ? projectRef.get().sourceRoot().toString() : "unknown";
         waitEvent.begin();
         compilationLock.lock();
         waitEvent.commit();
 
         CompilationTimeEvent compEvent = new CompilationTimeEvent();
-        compEvent.projectRoot = project != null ? project.sourceRoot().toString() : "unknown";
+        compEvent.projectRoot = projectRef.get() != null ? projectRef.get().sourceRoot().toString() : "unknown";
         compEvent.lockingMode = "COMPILATION";
         compEvent.recoveryAttempt = 0;
         compEvent.begin();
@@ -194,7 +219,7 @@ public class ProjectContext {
      * @return current project
      */
     public Project project() {
-        return this.project;
+        return this.projectRef.get();
     }
 
     /**
@@ -203,7 +228,16 @@ public class ProjectContext {
      * @param project project to store
      */
     public void setProject(Project project) {
-        this.project = project;
+        this.projectRef.set(project);
+    }
+
+    /**
+     * Returns the loading future for async project loading.
+     *
+     * @return loading future
+     */
+    public CompletableFuture<Project> loadingFuture() {
+        return loadingFuture;
     }
 
     /**
@@ -250,9 +284,13 @@ public class ProjectContext {
         try {
             if (!closed) {
                 closed = true;
-                if (project != null) {
-                    project.clearCaches();
-                    project = null;
+                if (!loadingFuture.isDone()) {
+                    loadingFuture.cancel(true);
+                }
+                Project p = projectRef.get();
+                if (p != null) {
+                    p.clearCaches();
+                    projectRef.set(null);
                 }
             }
         } finally {
