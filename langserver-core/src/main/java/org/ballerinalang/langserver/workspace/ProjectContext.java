@@ -21,6 +21,8 @@ import io.ballerina.projects.Project;
 
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -33,6 +35,7 @@ import java.util.function.Function;
 public class ProjectContext {
 
     private final ReentrantReadWriteLock rwl = new ReentrantReadWriteLock(true);
+    private final ReentrantLock compilationLock = new ReentrantLock(true);
     private Project project;
 
     private volatile boolean compilationCrashed;
@@ -126,6 +129,25 @@ public class ProjectContext {
             action.accept(this);
         } finally {
             rwl.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Execute a compilation action under the compilation lock.
+     * This lock is independent of the read-write lock, allowing concurrent reads
+     * while compilation is in progress.
+     *
+     * @param action the callable to execute under compilation lock
+     * @param <T> the return type
+     * @return the result of the action
+     * @throws Exception if the action throws
+     */
+    public <T> T withCompilationLock(Callable<T> action) throws Exception {
+        compilationLock.lock();
+        try {
+            return action.call();
+        } finally {
+            compilationLock.unlock();
         }
     }
 
