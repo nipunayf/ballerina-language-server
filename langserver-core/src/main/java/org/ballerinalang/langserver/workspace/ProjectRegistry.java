@@ -211,6 +211,8 @@ final class ProjectRegistry {
                         ProjectLoadResult result = loadResult.get();
                         newCtx.setProject(result.targetProject());
                         newCtx.loadingFuture().complete(result.targetProject());
+                        // Drain pending updates after loading completes
+                        newCtx.drainPendingUpdates();
                         // Register workspace members
                         cacheLoadedProjects(projectRoot, newCtx, result);
                     } else {
@@ -261,6 +263,8 @@ final class ProjectRegistry {
                         ProjectLoadResult result = loadResult.get();
                         newCtx.setProject(result.targetProject());
                         newCtx.loadingFuture().complete(result.targetProject());
+                        // Drain pending updates after loading completes
+                        newCtx.drainPendingUpdates();
                         // Register workspace members
                         cacheLoadedProjects(projectRoot, newCtx, result);
                     } else {

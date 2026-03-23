@@ -24,8 +24,10 @@ import org.ballerinalang.langserver.workspace.perf.LockWaitEvent;
 
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -47,6 +49,7 @@ public class ProjectContext {
     private volatile boolean compilationCrashed;
 
     private volatile boolean projectCrashed;
+    private final Queue<Consumer<ProjectContext>> pendingUpdates = new ConcurrentLinkedQueue<>();
     private volatile boolean closed = false;
     private final boolean workspaceChild;
     private final Path workspaceRoot;
@@ -116,6 +119,32 @@ public class ProjectContext {
      */
     public Path workspaceRoot() {
         return workspaceRoot;
+    }
+
+    /**
+     * Enqueue an update to be applied after the project finishes loading.
+     * Updates are applied in order when the loading future completes.
+     *
+     * @param update the update action to apply
+     */
+    public void enqueueUpdate(Consumer<ProjectContext> update) {
+        pendingUpdates.offer(update);
+    }
+
+    /**
+     * Drain all pending updates and apply them under the write lock.
+     * Called after loading future completes.
+     */
+    public void drainPendingUpdates() {
+        rwl.writeLock().lock();
+        try {
+            Consumer<ProjectContext> update;
+            while ((update = pendingUpdates.poll()) != null) {
+                update.accept(this);
+            }
+        } finally {
+            rwl.writeLock().unlock();
+        }
     }
 
     /**
