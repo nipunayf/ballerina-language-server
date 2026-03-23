@@ -19,6 +19,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 5: Workspace Project Correctness** - Establish clean hierarchical model for workspace projects and fix cross-package reload isolation
 - [x] **Phase 6: Compilation Gate** - Replace coarse lock with ReadWriteLock, add locking mode enum, and add compilation recovery (completed 2026-03-23)
 - [ ] **Phase 7: God Class Decomposition** - Decompose the monolithic BallerinaWorkspaceManager into focused, cohesive classes
+- [ ] **Phase 8: Analyze Performance Degradation** - Analyze the performance degradation in the BallerinaWorkspaceManager APIs (Planned)
+- [ ] **Phase 9: Optimize Workspace Manager Locking and Project Initialization** - Reduce write lock hold times and implement asynchronous project loading based on JFR analysis (Planned)
 
 ## Phase Details
 
@@ -116,21 +118,46 @@ Decimal phases appear between their surrounding integers in numeric order.
   6. Each extracted class has a dedicated unit test class with mocked context interfaces
 **Plans**: 4 plans
   - [x] 07-01-PLAN.md — Extract ProjectContext, exceptions, WorkspaceContext
-  - [x] 07-02-PLAN.md — Extract ProjectExecutor and FileWatchHandler
-  - [x] 07-03-PLAN.md — Extract ProjectRegistry and DocumentManager
-  - [x] 07-04-PLAN.md — Finalize BallerinaWorkspaceManager facade and test
+  - [x] 07-02-PLAN.md — Extract DocumentManager and openedDocuments tracking
+  - [ ] 07-03-PLAN.md — Extract FileWatchHandler and ProjectExecutor
+  - [ ] 07-04-PLAN.md — Final cleanup and BWM facade delegation
+
+### Phase 8: Analyze Performance Degradation
+**Goal**: Identify and analyze the performance degradation in the BallerinaWorkspaceManager APIs to inform future optimizations
+**Depends on**: Phase 7
+**Requirements**: PERF-01, PERF-02, PERF-03
+**Success Criteria** (what must be TRUE):
+  1. Performance benchmarks exist for all major BWM APIs (didOpen, didChange, hover, completion, etc.)
+  2. Bottlenecks in the current implementation are identified and documented
+  3. A report summarizing the findings and proposed optimizations is created
+**Plans**: 3 plans
+  - [x] 08-01-PLAN.md — JFR Instrumentation Infrastructure (PERF-01)
+  - [x] 08-02-PLAN.md — Benchmark Test Suite (PERF-01)
+  - [x] 08-03-PLAN.md — Analysis and Report (PERF-02, PERF-03)
+
+### Phase 9: Optimize Workspace Manager Locking and Project Initialization
+**Goal**: Reduce the duration of exclusive write locks and improve responsiveness by decoupling heavy project initialization from the primary lock scope
+**Depends on**: Phase 8
+**Requirements**: [OPT-01, OPT-02, OPT-03]
+**Plans**: 3 plans
+Plans:
+- [x] 09-01-PLAN.md — Decouple project initialization from write lock
+- [ ] 09-02-PLAN.md — Implement asynchronous project loading mechanism
+- [ ] 09-03-PLAN.md — Verify performance improvements with JFR
 
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Characterization Tests | 3/3 | Completed | 2026-03-22 |
-| 2. Concurrency Foundations | 3/3 | Complete   | 2026-03-22 |
+| 2. Concurrency Foundations | 3/3 | Complete | 2026-03-22 |
 | 3. Cache Invalidation | 3/3 | Complete | 2026-03-23 |
 | 4. TOML Consolidation | 0/2 | Planned | - |
 | 5. Workspace Project Correctness | 0/3 | Planned | - |
-| 6. Compilation Gate | 3/3 | Complete   | 2026-03-23 |
+| 6. Compilation Gate | 3/3 | Complete | 2026-03-23 |
 | 7. God Class Decomposition | 2/4 | In Progress | - |
+| 8. Analyze Performance Degradation | 3/3 | Complete | 2026-03-23 |
+| 9. Optimize Workspace Manager Locking | 0/3 | Planned | - |

@@ -3,13 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: unknown
-stopped_at: Completed 07-03-PLAN.md
-last_updated: "2026-03-23T06:01:38.341Z"
+stopped_at: Completed 09-01-PLAN.md
+last_updated: "2026-03-23T21:33:49.816Z"
+last_activity: 2026-03-23
 progress:
-  total_phases: 7
-  completed_phases: 7
-  total_plans: 22
-  completed_plans: 22
+  total_phases: 9
+  completed_phases: 8
+  total_plans: 28
+  completed_plans: 26
 ---
 
 # Project State
@@ -19,12 +20,12 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-22)
 
 **Core value:** Every change must preserve existing behavior — no regressions, no user-visible differences.
-**Current focus:** Phase 07 — god-class-decomposition
+**Current focus:** Phase 09 — optimize-workspace-manager-locking-and-project-initialization
 
 ## Current Position
 
-Phase: 07
-Plan: Not started
+Phase: 09 (optimize-workspace-manager-locking-and-project-initialization) — EXECUTING
+Plan: 2 of 3
 
 ## Performance Metrics
 
@@ -63,6 +64,7 @@ Plan: Not started
 | Phase 07 P02 | 17 min | 2 tasks | 6 files |
 | Phase 07-god-class-decomposition P03 | 120 | 2 tasks | 6 files |
 | Phase 07-god-class-decomposition P04 | 41 min | 2 tasks | 11 files |
+| Phase 09-optimize-workspace-manager-locking-and-project-initialization P01 | 6 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -102,6 +104,8 @@ Recent decisions affecting current work:
 - [Phase 07]: Moved process ownership from ProjectContext into ProjectExecutor keyed by project root. — This keeps run lifecycle cleanup with the execution delegate and removes execution state from the shared project model.
 - [Phase 07]: Preserved the existing Ballerina.toml upgrade and downgrade watcher behavior while routing watched-file dispatch through FileWatchHandler. — The delegate extraction stays behaviorally neutral by keeping the same project selection logic behind a narrower context.
 - [Phase 07-god-class-decomposition]: Extracted ProjectRegistry and DocumentManager as separate domain classes with narrow context interfaces, allowing BWM to delegate project and document management operations.
+- [Phase 09-optimize-workspace-manager-locking-and-project-initialization]: Used AtomicReference<Project> instead of plain Project field for atomic swaps
+- [Phase 09-optimize-workspace-manager-locking-and-project-initialization]: Used computeIfAbsent for non-blocking project registration with async loading
 
 ### Pending Todos
 
@@ -118,14 +122,17 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260323-nel | Fix Guava cache corruption: remove projectCache.put() call from inside RemovalListener in ProjectRegistry.java | 2026-03-23 | 35c37cd4df | [260323-nel-fix-guava-cache-corruption-remove-projec](./quick/260323-nel-fix-guava-cache-corruption-remove-projec/) |
+| 260323-pq6 | Fix performance regression: replace write-lock compilation gating with separate compilationLock, eliminate nested read-lock acquisition in syntaxTree/module/document/semanticModel | 2026-03-23 | 121ce4c39d | [260323-pq6-fix-performance-regression-in-documentma](./quick/260323-pq6-fix-performance-regression-in-documentma/) |
 
 ### Roadmap Evolution
 
 - Phase 7 added: god class decomposition
+- Phase 8 added: analyze the performance degrdation in the @langserver-core/src/main/java/org/ballerinalang/langserver/workspace/BallerinaWorkspaceManager.java APIs
+- Phase 9 added: Optimize Workspace Manager Locking and Project Initialization based on JFR analysis
 
 ## Session Continuity
 
-Last session: 2026-03-23T04:55:33.768Z
-Stopped at: Completed 07-03-PLAN.md
+Last session: 2026-03-23T21:33:49.814Z
+Stopped at: Completed 09-01-PLAN.md
 Resume file: None
-Last activity: 2026-03-23 - Completed quick task 260323-nel: Fix Guava cache corruption: remove projectCache.put() call from inside RemovalListener in ProjectRegistry.java
+Last activity: 2026-03-23
