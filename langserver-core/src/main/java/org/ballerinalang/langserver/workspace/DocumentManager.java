@@ -88,7 +88,6 @@ final class DocumentManager {
         this.openedDocuments.add(filePath);
         ProjectContext projectContext = createOrGetProjectPair(filePath,
                 LSContextOperation.TXT_DID_OPEN.getName(), true);
-        Project project = projectContext.project();
 
         // Route TOML files through the registry
         Optional<TomlHandler> tomlHandlerOpt = context.tomlHandler(filePath);
@@ -97,9 +96,9 @@ final class DocumentManager {
             return;
         }
 
-        if (ProjectPaths.isBalFile(filePath) && project.kind() != ProjectKind.BALA_PROJECT) {
-            // Create a new .bal document.
-            createBalDocument(filePath, params.getTextDocument().getText(), projectContext);
+        if (ProjectPaths.isBalFile(filePath)) {
+            // Enqueue document creation - will be applied after project finishes loading
+            projectContext.enqueueUpdate(ctx -> createBalDocumentInternal(filePath, params.getTextDocument().getText(), ctx));
         }
     }
 
@@ -115,8 +114,6 @@ final class DocumentManager {
         ProjectContext projectContext = createOrGetProjectPair(filePath,
                 LSContextOperation.TXT_DID_CHANGE.getName(), true);
 
-        Project project = projectContext.project();
-
         // Route TOML files through the registry
         Optional<TomlHandler> tomlHandlerOpt = context.tomlHandler(filePath);
         if (tomlHandlerOpt.isPresent()) {
@@ -124,9 +121,9 @@ final class DocumentManager {
             return;
         }
 
-        if (ProjectPaths.isBalFile(filePath) && project.kind() != ProjectKind.BALA_PROJECT) {
-            // Update .bal document
-            updateBalDocument(filePath, params.getContentChanges().get(0).getText(), projectContext);
+        if (ProjectPaths.isBalFile(filePath)) {
+            // Enqueue document update - will be applied after project finishes loading
+            projectContext.enqueueUpdate(ctx -> updateBalDocumentInternal(filePath, params.getContentChanges().get(0).getText(), ctx));
         }
     }
 
@@ -359,47 +356,57 @@ final class DocumentManager {
     private void updateBalDocument(@Nonnull Path filePath, @Nonnull String content,
                                     @Nonnull ProjectContext projectContext) throws WorkspaceDocumentException {
         try {
-            projectContext.withWriteLock(ctx -> {
-                try {
-                    Optional<Document> document = document(filePath, ctx.project(), null);
-                    if (document.isEmpty()) {
-                        throw new WorkspaceDocumentException("Document does not exist in path: " + filePath);
-                    }
-                    document.get().modify().withContent(content).apply();
-                } catch (WorkspaceDocumentException e) {
-                    throw new RuntimeException(e);
-                }
-            });
+            projectContext.withWriteLock(ctx -> updateBalDocumentInternal(filePath, content, ctx));
         } catch (RuntimeException e) {
             throw unwrapWorkspaceDocumentException(e);
+        }
+    }
+
+    private void updateBalDocumentInternal(@Nonnull Path filePath, @Nonnull String content,
+                                          @Nonnull ProjectContext ctx) {
+        try {
+            Optional<Document> document = document(filePath, ctx.project(), null);
+            if (document.isEmpty()) {
+                throw new WorkspaceDocumentException("Document does not exist in path: " + filePath);
+            }
+            document.get().modify().withContent(content).apply();
+        } catch (WorkspaceDocumentException e) {
+            throw new RuntimeException(e);
         }
     }
 
     private void createBalDocument(@Nonnull Path filePath, @Nonnull String content,
                                     @Nonnull ProjectContext projectContext) throws WorkspaceDocumentException {
         try {
-            projectContext.withWriteLock(ctx -> {
-                try {
-                    Optional<ProjectContext> newProjectContext =
-                            context.projectRegistry().createProjectContext(filePath,
-                                    LSContextOperation.TXT_DID_OPEN.getName());
-                    if (newProjectContext.isEmpty()) {
-                        throw new WorkspaceDocumentException("Could not find the project for file path: " + filePath);
-                    }
-                    Optional<Document> document = document(filePath, newProjectContext.get().project(), null);
-                    if (document.isEmpty()) {
-                        ctx.setProjectCrashed(true);
-                        throw new WorkspaceDocumentException(
-                                "Could not create a new document for file path: " + filePath);
-                    }
-                    Document updatedDoc = document.get().modify().withContent(content).apply();
-                    ctx.setProject(updatedDoc.module().project());
-                } catch (WorkspaceDocumentException e) {
-                    throw new RuntimeException(e);
-                }
-            });
+            projectContext.withWriteLock(ctx -> createBalDocumentInternal(filePath, content, ctx));
         } catch (RuntimeException e) {
             throw unwrapWorkspaceDocumentException(e);
+        }
+    }
+
+    /**
+     * Internal method to create a BAL document.
+     * Called under write lock via enqueueUpdate after project loading completes.
+     * Uses the provided context directly - does not create a new context.
+     *
+     * @param filePath file path
+     * @param content document content
+     * @param ctx project context (already under write lock)
+     */
+    private void createBalDocumentInternal(@Nonnull Path filePath, @Nonnull String content,
+                                           @Nonnull ProjectContext ctx) {
+        try {
+            // Use the context directly - do not create a new project context
+            Optional<Document> document = document(filePath, ctx.project(), null);
+            if (document.isEmpty()) {
+                ctx.setProjectCrashed(true);
+                throw new WorkspaceDocumentException(
+                        "Could not create a new document for file path: " + filePath);
+            }
+            Document updatedDoc = document.get().modify().withContent(content).apply();
+            ctx.setProject(updatedDoc.module().project());
+        } catch (WorkspaceDocumentException e) {
+            throw new RuntimeException(e);
         }
     }
 
