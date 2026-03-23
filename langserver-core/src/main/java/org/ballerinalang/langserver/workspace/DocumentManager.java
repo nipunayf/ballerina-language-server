@@ -170,7 +170,7 @@ final class DocumentManager {
                         if (filePath.equals(context.projectRegistry().projectRoot(filePath))) {
                             return Optional.of(project.currentPackage().getDefaultModule());
                         }
-                        return Optional.<Module>empty();
+                        return Optional.empty();
                     }
                     return Optional.of(document.get().module());
                 }));
@@ -197,13 +197,8 @@ final class DocumentManager {
     @Nonnull
     Optional<SyntaxTree> syntaxTree(@Nonnull Path filePath) {
         return context.projectRegistry().projectContext(context.projectRegistry().projectRoot(filePath))
-                .flatMap(ctx -> ctx.withReadLock(c -> {
-                    Optional<Document> document = document(filePath, c.project(), null);
-                    if (document.isEmpty()) {
-                        return Optional.<SyntaxTree>empty();
-                    }
-                    return Optional.ofNullable(document.get().syntaxTree());
-                }));
+                .flatMap(ctx -> ctx.withReadLock(c ->
+                        document(filePath, c.project(), null).map(Document::syntaxTree)));
     }
 
     /**
@@ -218,11 +213,11 @@ final class DocumentManager {
         return context.projectRegistry().projectContext(context.projectRegistry().projectRoot(filePath))
                 .flatMap(ctx -> ctx.withReadLock(c -> {
                     if (packageCompilation.isEmpty() || c.compilationCrashed()) {
-                        return Optional.<SemanticModel>empty();
+                        return Optional.empty();
                     }
                     Optional<Document> document = document(filePath, c.project(), null);
                     if (document.isEmpty()) {
-                        return Optional.<SemanticModel>empty();
+                        return Optional.empty();
                     }
                     Module module = document.get().module();
                     return Optional.of(packageCompilation.get().getSemanticModel(module.moduleId()));
