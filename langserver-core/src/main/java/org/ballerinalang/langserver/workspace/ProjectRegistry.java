@@ -40,6 +40,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -191,21 +192,42 @@ final class ProjectRegistry {
     @Nonnull
     Optional<ProjectContext> getOrCreateProject(@Nonnull Path projectRoot, @Nonnull Path filePath,
                                                 @Nonnull String operationName) {
-        try {
-            return Optional.of(projectCache.get(projectRoot, () -> {
-                Optional<ProjectContext> projectContext = createProjectContext(filePath, operationName);
-                if (projectContext.isEmpty()) {
-                    throw new WorkspaceDocumentException("Cannot find the project of uri: " + filePath);
-                }
-                return projectContext.get();
-            }));
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof WorkspaceDocumentException) {
-                return Optional.empty();
-            }
-            return Optional.empty();
+        // Fast path: return immediately if already cached
+        ProjectContext existing = sourceRootToProject.get(projectRoot);
+        if (existing != null) {
+            return Optional.of(existing);
         }
+
+        // Non-blocking registration: create context and trigger async loading
+        ProjectContext ctx = sourceRootToProject.computeIfAbsent(projectRoot, root -> {
+            // Create uninitialized context - will be populated async
+            ProjectContext newCtx = ProjectContext.uninitialized(false, null);
+
+            // Trigger async project loading
+            CompletableFuture.runAsync(() -> {
+                try {
+                    Optional<ProjectLoadResult> loadResult = loadProjectResult(filePath, operationName);
+                    if (loadResult.isPresent()) {
+                        ProjectLoadResult result = loadResult.get();
+                        newCtx.setProject(result.targetProject());
+                        newCtx.loadingFuture().complete(result.targetProject());
+                        // Register workspace members
+                        cacheLoadedProjects(projectRoot, newCtx, result);
+                    } else {
+                        newCtx.setProjectCrashed(true);
+                        newCtx.loadingFuture().completeExceptionally(
+                                new WorkspaceDocumentException("Cannot find the project of uri: " + filePath));
+                    }
+                } catch (Exception e) {
+                    newCtx.setProjectCrashed(true);
+                    newCtx.loadingFuture().completeExceptionally(e);
+                }
+            });
+
+            return newCtx;
+        });
+
+        return Optional.of(ctx);
     }
 
     /**
@@ -220,21 +242,42 @@ final class ProjectRegistry {
     @Nonnull
     ProjectContext getOrCreateProjectOrThrow(@Nonnull Path projectRoot, @Nonnull Path filePath,
                                              @Nonnull String operationName) throws WorkspaceDocumentException {
-        try {
-            return projectCache.get(projectRoot, () -> {
-                Optional<ProjectContext> projectContext = createProjectContext(filePath, operationName);
-                if (projectContext.isEmpty()) {
-                    throw new WorkspaceDocumentException("Cannot find the project of uri: " + filePath);
-                }
-                return projectContext.get();
-            });
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof WorkspaceDocumentException workspaceDocumentException) {
-                throw workspaceDocumentException;
-            }
-            throw new WorkspaceDocumentException("Failed to create project: " + projectRoot, cause);
+        // Fast path: return immediately if already cached
+        ProjectContext existing = sourceRootToProject.get(projectRoot);
+        if (existing != null) {
+            return existing;
         }
+
+        // Non-blocking registration: create context and trigger async loading
+        ProjectContext ctx = sourceRootToProject.computeIfAbsent(projectRoot, root -> {
+            // Create uninitialized context - will be populated async
+            ProjectContext newCtx = ProjectContext.uninitialized(false, null);
+
+            // Trigger async project loading
+            CompletableFuture.runAsync(() -> {
+                try {
+                    Optional<ProjectLoadResult> loadResult = loadProjectResult(filePath, operationName);
+                    if (loadResult.isPresent()) {
+                        ProjectLoadResult result = loadResult.get();
+                        newCtx.setProject(result.targetProject());
+                        newCtx.loadingFuture().complete(result.targetProject());
+                        // Register workspace members
+                        cacheLoadedProjects(projectRoot, newCtx, result);
+                    } else {
+                        newCtx.setProjectCrashed(true);
+                        newCtx.loadingFuture().completeExceptionally(
+                                new WorkspaceDocumentException("Cannot find the project of uri: " + filePath));
+                    }
+                } catch (Exception e) {
+                    newCtx.setProjectCrashed(true);
+                    newCtx.loadingFuture().completeExceptionally(e);
+                }
+            });
+
+            return newCtx;
+        });
+
+        return ctx;
     }
 
     /**
